@@ -35,6 +35,7 @@ func New(edgeStore *store.Store, logger *slog.Logger) http.Handler {
 
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /report", s.handleReport)
+	s.mux.HandleFunc("GET /state", s.handleState)
 
 	return requestLogger(logger, s.mux)
 }
@@ -111,6 +112,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		"cpu_util", report.CPUUtil,
 	)
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
+}
+
+func (s *Server) handleState(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.Snapshot())
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
