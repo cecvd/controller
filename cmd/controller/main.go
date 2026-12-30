@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fingernailz/controller/internal/logging"
+	"github.com/fingernailz/controller/internal/store"
 )
 
 const serviceName = "controller"
@@ -26,5 +27,16 @@ func main() {
 	logger := logging.New(os.Stdout, level)
 	slog.SetDefault(logger)
 
-	logger.Info("logger initialized", "service", serviceName, "log_level", rawLevel)
+	edges, err := store.ParseEdges(os.Getenv("EDGES"))
+	if err != nil {
+		logger.Error("startup failed", "service", serviceName, "error", err.Error())
+		os.Exit(1)
+	}
+
+	edgeStore := store.New(edges)
+	logger.Info("controller configured",
+		"service", serviceName,
+		"log_level", rawLevel,
+		"edges", edgeStore.EdgeURLs(),
+	)
 }
