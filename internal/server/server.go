@@ -3,22 +3,13 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/fingernailz/controller/internal/store"
 )
 
 const maxReportBodyBytes = 1 << 20
-
-type reportPayload struct {
-	EdgeID   *string  `json:"edge_id"`
-	QueueLen *int     `json:"queue_len"`
-	CPUUtil  *float64 `json:"cpu_util"`
-	TS       *int64   `json:"ts"`
-}
 
 type Server struct {
 	store  *store.Store
@@ -50,49 +41,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxReportBodyBytes)
 
-	var p reportPayload
-	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(&p); err != nil {
-		s.logger.Warn("report rejected", "reason", "invalid JSON")
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+	report, vErr := store.DecodeReport(r.Body, "")
+	if vErr != nil {
+		attrs := []any{"reason", vErr.Reason}
+		if vErr.Field != "" {
+			attrs = append(attrs, "field", vErr.Field)
+		}
+		if vErr.EdgeID != "" {
+			attrs = append(attrs, "edge_id", vErr.EdgeID)
+		}
+		s.logger.Warn("report rejected", attrs...)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": vErr.Msg})
 		return
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		s.logger.Warn("report rejected", "reason", "invalid JSON")
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
-		return
-	}
-
-	edgeID := ""
-	if p.EdgeID != nil {
-		edgeID = strings.TrimSpace(*p.EdgeID)
-	}
-	if edgeID == "" {
-		s.logger.Warn("report rejected", "reason", "missing field", "field", "edge_id")
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing field: edge_id"})
-		return
-	}
-	if p.QueueLen == nil {
-		s.logger.Warn("report rejected", "reason", "missing field", "field", "queue_len", "edge_id", edgeID)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing field: queue_len"})
-		return
-	}
-	if p.CPUUtil == nil {
-		s.logger.Warn("report rejected", "reason", "missing field", "field", "cpu_util", "edge_id", edgeID)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing field: cpu_util"})
-		return
-	}
-	if p.TS == nil {
-		s.logger.Warn("report rejected", "reason", "missing field", "field", "ts", "edge_id", edgeID)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing field: ts"})
-		return
-	}
-
-	report := store.Report{
-		EdgeID:   edgeID,
-		QueueLen: *p.QueueLen,
-		CPUUtil:  *p.CPUUtil,
-		TS:       *p.TS,
 	}
 
 	if err := s.store.UpdateReport(report); err != nil {

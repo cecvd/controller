@@ -15,7 +15,7 @@ import (
 	"github.com/fingernailz/controller/internal/store"
 )
 
-func newTestServer(level slog.Level) (http.Handler, *bytes.Buffer) {
+func newTestServer(level slog.Level) (http.Handler, *store.Store, *bytes.Buffer) {
 	var buf bytes.Buffer
 	logger := logging.New(&buf, level)
 	edgeStore := store.New(map[string]string{
@@ -24,7 +24,7 @@ func newTestServer(level slog.Level) (http.Handler, *bytes.Buffer) {
 		"edge3": "http://edge3:8003",
 		"edge4": "http://edge4:8004",
 	})
-	return New(edgeStore, logger), &buf
+	return New(edgeStore, logger), edgeStore, &buf
 }
 
 func parseLogLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
@@ -46,7 +46,7 @@ func parseLogLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
 }
 
 func TestHealth(t *testing.T) {
-	handler, logBuf := newTestServer(slog.LevelInfo)
+	handler, _, logBuf := newTestServer(slog.LevelInfo)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -80,7 +80,10 @@ func TestHealth(t *testing.T) {
 }
 
 func TestReportThenState(t *testing.T) {
-	handler, logBuf := newTestServer(slog.LevelDebug)
+	handler, edgeStore, logBuf := newTestServer(slog.LevelDebug)
+	if err := edgeStore.SetAlive("edge1", true); err != nil {
+		t.Fatalf("SetAlive failed: %v", err)
+	}
 
 	payload := `{"edge_id":"edge1","queue_len":0,"cpu_util":0,"ts":1712345678}`
 	req := httptest.NewRequest(http.MethodPost, "/report", strings.NewReader(payload))
@@ -105,6 +108,12 @@ func TestReportThenState(t *testing.T) {
 	}
 	if state["edge1"]["url"] != "http://edge1:8001" {
 		t.Fatalf("unexpected edge1 url: %v", state["edge1"]["url"])
+	}
+	if alive, exists := state["edge1"]["alive"]; !exists || alive != true {
+		t.Fatalf("expected edge1 alive=true, got exists=%v val=%v", exists, alive)
+	}
+	if alive, exists := state["edge2"]["alive"]; !exists || alive != false {
+		t.Fatalf("expected edge2 alive=false, got exists=%v val=%v", exists, alive)
 	}
 	rep, ok := state["edge1"]["report"].(map[string]any)
 	if !ok {
@@ -146,7 +155,7 @@ func TestReportValidationErrors(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler, logBuf := newTestServer(slog.LevelInfo)
+			handler, _, logBuf := newTestServer(slog.LevelInfo)
 			req := httptest.NewRequest(http.MethodPost, "/report", strings.NewReader(tc.body))
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -179,7 +188,7 @@ func TestReportValidationErrors(t *testing.T) {
 }
 
 func TestConcurrentReports(t *testing.T) {
-	handler, _ := newTestServer(slog.LevelInfo)
+	handler, _, _ := newTestServer(slog.LevelInfo)
 	ids := []string{"edge1", "edge2", "edge3", "edge4"}
 
 	var wg sync.WaitGroup

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fingernailz/controller/internal/logging"
+	"github.com/fingernailz/controller/internal/mqtt"
 	"github.com/fingernailz/controller/internal/server"
 	"github.com/fingernailz/controller/internal/store"
 )
@@ -54,6 +55,20 @@ func main() {
 	edgeStore := store.New(edges)
 	handler := server.New(edgeStore, logger)
 
+	brokerURL := strings.TrimSpace(os.Getenv("MQTT_BROKER_URL"))
+	var mqttClient *mqtt.Client
+	if brokerURL != "" {
+		mqttHandler := mqtt.NewHandler(edgeStore, logger)
+		mqttClient, err = mqtt.NewClient(brokerURL, mqttHandler, logger)
+		if err != nil {
+			logger.Error("startup failed", "service", serviceName, "error", err.Error())
+			os.Exit(1)
+		}
+		mqttClient.Start()
+	} else {
+		logger.Info("mqtt disabled", "service", serviceName, "reason", "MQTT_BROKER_URL not set")
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
 		Handler:           handler,
@@ -65,6 +80,7 @@ func main() {
 		"port", port,
 		"log_level", rawLevel,
 		"edges", edgeStore.EdgeURLs(),
+		"mqtt_broker", brokerURL,
 	)
 
 	errCh := make(chan error, 1)
@@ -80,12 +96,18 @@ func main() {
 
 	select {
 	case err := <-errCh:
+		if mqttClient != nil {
+			mqttClient.Close()
+		}
 		if err != nil {
 			logger.Error("server error", "service", serviceName, "error", err.Error())
 			os.Exit(1)
 		}
 	case <-sigCtx.Done():
 		logger.Info("shutting down gracefully", "service", serviceName)
+		if mqttClient != nil {
+			mqttClient.Close()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 
