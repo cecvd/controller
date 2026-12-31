@@ -65,6 +65,19 @@ func TestStoreInitialStateAndUpdate(t *testing.T) {
 	if snap["edge1"].Report != nil || snap["edge2"].Report != nil {
 		t.Fatalf("expected nil reports initially, got %+v", snap)
 	}
+	if snap["edge1"].Alive || snap["edge2"].Alive {
+		t.Fatalf("expected alive=false initially, got %+v", snap)
+	}
+
+	if err := s.SetAlive("edge9", true); !errors.Is(err, ErrUnknownEdge) {
+		t.Fatalf("expected ErrUnknownEdge for SetAlive, got %v", err)
+	}
+	if err := s.SetAlive("edge1", true); err != nil {
+		t.Fatalf("unexpected SetAlive error: %v", err)
+	}
+	if !s.Snapshot()["edge1"].Alive {
+		t.Fatalf("expected edge1 alive=true after SetAlive")
+	}
 
 	err := s.UpdateReport(Report{EdgeID: "edge9", QueueLen: 1, CPUUtil: 0.1, TS: 1})
 	if !errors.Is(err, ErrUnknownEdge) {
@@ -106,6 +119,9 @@ func TestStoreConcurrentUpdates(t *testing.T) {
 		go func(id string, base int) {
 			defer wg.Done()
 			for i := 0; i < 100; i++ {
+				if err := s.SetAlive(id, i%2 == 0); err != nil {
+					t.Errorf("SetAlive failed: %v", err)
+				}
 				if err := s.UpdateReport(Report{
 					EdgeID:   id,
 					QueueLen: i,
